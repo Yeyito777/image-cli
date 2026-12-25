@@ -16,7 +16,15 @@ describe("image generate stdin prompts", () => {
     expect(parseGenerateArgs(["--json", "--out", "/tmp/out.png"])).toEqual({
       json: true,
       outPath: "/tmp/out.png",
+      references: [],
     });
+  });
+
+  test("preserves reference order and rejects non-images before sending", () => {
+    expect(parseGenerateArgs(["--ref", "a", "--ref=b"]).references).toEqual(["a", "b"]);
+    const result = spawnSync(cli, ["generate", "--ref", cli], { input: "test", encoding: "utf8" });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Expected PNG, JPEG or WebP");
   });
 
   test("rejects an inline prompt before auth or network access", () => {
@@ -63,7 +71,10 @@ describe("image generate through exocortexd", () => {
     try {
       const out = join(dir, "out.png");
       // A pre-socket daemon still splices this; it must be ignored, not used.
-      const child = Bun.spawn([cli, "--exocortex-auth-openai", "stale", "generate", "--json", "--out", out], {
+      const { writeFileSync } = await import("node:fs");
+      const ref = join(dir, "ref.png");
+      writeFileSync(ref, png);
+      const child = Bun.spawn([cli, "--exocortex-auth-openai", "stale", "generate", "--json", "--ref", ref, "--out", out], {
         stdin: new TextEncoder().encode("a red square"),
         stdout: "pipe", stderr: "pipe",
         env: { ...process.env, EXOCORTEX_SOCKET: socketPath },
@@ -72,7 +83,7 @@ describe("image generate through exocortexd", () => {
       expect(code).toBe(0);
       expect(JSON.parse(stdout)).toEqual({ path: out, mediaType: "image/png", revisedPrompt: "r" });
       expect(readFileSync(out)).toEqual(png);
-      expect(requests).toEqual([{ type: "generate_image", prompt: "a red square", reqId: expect.any(String) }]);
+      expect(requests).toEqual([{ type: "generate_image", prompt: "a red square", references: [`data:image/png;base64,${png.toString("base64")}`], reqId: expect.any(String) }]);
     } finally {
       server.stop(true);
       rmSync(dir, { recursive: true, force: true });
